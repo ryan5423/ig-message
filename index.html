@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Instagram Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        .hide { display: none !important; }
+        .msg-anim { animation: msgPop 0.2s ease-out forwards; }
+        @keyframes msgPop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .reaction-badge {
+            position: absolute; bottom: -10px; right: -6px;
+            background: white; border: 1px solid #e5e7eb;
+            border-radius: 999px; padding: 1px 5px; font-size: 11px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .reply-preview { border-left: 2px solid #dbdbdb; padding-left: 8px; margin-bottom: 4px; font-size: 11px; color: #8e8e8e; }
+    </style>
+</head>
+<body class="bg-[#fafafa] text-[#262626] h-screen overflow-hidden font-sans">
+
+    <div id="login-screen" class="h-screen flex items-center justify-center p-4">
+        <div class="bg-white border border-gray-300 p-10 w-full max-w-sm flex flex-col items-center">
+            <h1 class="text-4xl font-serif italic mb-8 font-bold">Instagram</h1>
+            <input id="login-user" type="text" placeholder="帳號 (User1 或 User2)" class="w-full border border-gray-300 rounded-sm p-2 text-xs bg-gray-50 mb-4 outline-none">
+            <button onclick="mockLogin()" class="bg-[#0095f6] text-white w-full py-1.5 rounded font-semibold text-sm">進入聊天室</button>
+        </div>
+    </div>
+
+    <div id="app-screen" class="hide h-screen flex">
+        <nav class="hidden lg:flex w-20 xl:w-64 border-r border-gray-300 bg-white flex-col p-4">
+            <h2 class="hidden xl:block text-2xl font-serif italic mb-10">Instagram</h2>
+            <button onclick="logout()" class="text-gray-400 text-xs mt-auto">登出</button>
+        </nav>
+
+        <main class="flex-1 flex justify-center bg-white lg:bg-gray-50 overflow-hidden relative">
+            <div class="w-full max-w-5xl bg-white border-x border-gray-300 flex flex-col lg:my-4 lg:rounded-md shadow-sm relative overflow-hidden">
+                
+                <div class="p-4 border-b border-gray-200 flex items-center bg-white">
+                    <div class="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center mr-3">
+                        <svg class="w-8 h-8 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    </div>
+                    <span id="target-name" class="font-bold text-sm"></span>
+                </div>
+
+                <div id="msg-container" class="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar bg-white"></div>
+
+                <div id="action-menu" class="hide absolute z-50 bg-white border border-gray-200 rounded-xl shadow-2xl overflow-hidden min-w-[120px]">
+                    <div class="p-2 border-b flex justify-between bg-gray-50">
+                        <span onclick="sendReaction('❤️')" class="cursor-pointer hover:scale-125">❤️</span>
+                        <span onclick="sendReaction('😂')" class="cursor-pointer hover:scale-125">😂</span>
+                        <span onclick="sendReaction('😮')" class="cursor-pointer hover:scale-125">😮</span>
+                        <span onclick="sendReaction('😢')" class="cursor-pointer hover:scale-125">😢</span>
+                        <span onclick="sendReaction('👍')" class="cursor-pointer hover:scale-125">👍</span>
+                    </div>
+                    <div onclick="startReply()" class="p-3 text-sm hover:bg-gray-100 cursor-pointer text-center">回覆</div>
+                    <div id="unsend-btn" onclick="unsendMsg()" class="p-3 text-sm hover:bg-gray-100 cursor-pointer text-center text-red-500 font-bold border-t">收回</div>
+                </div>
+
+                <div id="reply-bar" class="hide p-2 bg-gray-50 border-t flex justify-between items-center px-4">
+                    <div class="text-xs truncate">回覆給 <span id="reply-target-name" class="font-bold"></span>: <span id="reply-preview-text"></span></div>
+                    <button onclick="cancelReply()" class="text-gray-400">✕</button>
+                </div>
+
+                <div class="p-4 bg-white">
+                    <div class="border border-gray-300 rounded-full px-5 py-2 flex items-center">
+                        <input id="input-msg" type="text" placeholder="發送訊息..." class="flex-1 outline-none text-sm py-1 bg-transparent">
+                        <button onclick="handleSend()" id="send-btn" class="text-[#0095f6] font-bold text-sm ml-2">傳送</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const SB_URL = "https://wxjoeuzyuwdftqmsawvj.supabase.co";
+        const SB_KEY = "sb_publishable_QHePumDxim58vFMphyLE6Q_o2c7WrFw";
+        const db = supabase.createClient(SB_URL, SB_KEY);
+
+        let currentUser = localStorage.getItem('ig_user');
+        let targetUser = "", activeMsgId = null, activeMsgContent = "", activeSender = "", replyToId = null;
+
+        const grayAvatar = `<div class="w-7 h-7 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0 border border-gray-100 mr-2"><svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></div>`;
+
+        window.onload = () => { if (currentUser) { targetUser = (currentUser === "User1") ? "User2" : "User1"; startApp(); } };
+
+        function mockLogin() {
+            const user = document.getElementById('login-user').value.trim();
+            if (user === "User1" || user === "User2") {
+                currentUser = user; targetUser = (user === "User1") ? "User2" : "User1";
+                localStorage.setItem('ig_user', user); startApp();
+            }
+        }
+
+        function logout() { localStorage.removeItem('ig_user'); location.reload(); }
+
+        function startApp() {
+            document.getElementById('login-screen').classList.add('hide');
+            document.getElementById('app-screen').classList.remove('hide');
+            document.getElementById('target-name').innerText = targetUser;
+            fetchMessages();
+            initRealtime();
+        }
+
+        async function fetchMessages() {
+            const { data } = await db.from('messages').select('*').order('created_at', { ascending: true });
+            if (data) {
+                const container = document.getElementById('msg-container');
+                container.innerHTML = "";
+                data.forEach(msg => render(msg));
+                container.scrollTop = container.scrollHeight;
+            }
+        }
+
+        function initRealtime() {
+            db.channel('ig-room').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
+                if (payload.eventType === 'INSERT') render(payload.new);
+                if (payload.eventType === 'UPDATE') {
+                    const el = document.querySelector(`[data-id="${payload.new.id}"]`);
+                    if (!el) return;
+                    if (payload.new.is_deleted) el.innerHTML = `<span class="text-gray-400 italic text-[11px]">訊息已收回</span>`;
+                    else {
+                        const rContainer = el.querySelector('.reaction-container');
+                        if (rContainer) rContainer.innerHTML = payload.new.reaction ? `<div class="reaction-badge">${payload.new.reaction}</div>` : "";
+                    }
+                }
+                document.getElementById('msg-container').scrollTop = document.getElementById('msg-container').scrollHeight;
+            }).subscribe();
+        }
+
+        function render(msg) {
+            const container = document.getElementById('msg-container');
+            if (document.querySelector(`[data-id="${msg.id}"]`)) return;
+
+            const isMe = msg.sender_name === currentUser;
+            const div = document.createElement('div');
+            div.className = `flex flex-col ${isMe ? 'items-end' : 'items-start'} msg-anim`;
+            
+            let innerContent = msg.is_deleted ? `<span class="text-gray-400 italic text-[11px]">訊息已收回</span>` : `
+                <div class="flex items-end ${isMe ? 'flex-row-reverse' : ''}">
+                    ${!isMe ? grayAvatar : ''}
+                    <div data-id="${msg.id}" ondblclick="openMenu(event, '${msg.id}', '${msg.content}', '${msg.sender_name}')" 
+                        class="relative max-w-[240px] px-4 py-2 rounded-[22px] text-sm select-none ${isMe ? 'bg-[#3797f0] text-white rounded-br-none' : 'bg-[#efefef] text-[#262626] rounded-bl-none'}">
+                        ${msg.reply_to_content ? `<div class="reply-preview">「${msg.reply_to_content}」</div>` : ''}
+                        <span>${msg.content}</span>
+                        <div class="reaction-container">${msg.reaction ? `<div class="reaction-badge">${msg.reaction}</div>` : ""}</div>
+                    </div>
+                </div>
+            `;
+            div.innerHTML = innerContent;
+            container.appendChild(div);
+        }
+
+        async function handleSend() {
+            const input = document.getElementById('input-msg');
+            const content = input.value.trim();
+            if (!content) return;
+            await db.from('messages').insert([{ 
+                sender_name: currentUser, 
+                content, 
+                reply_to_id: replyToId, 
+                reply_to_content: activeMsgContent 
+            }]);
+            input.value = "";
+            cancelReply();
+        }
+
+        function openMenu(e, id, content, sender) {
+            e.stopPropagation();
+            activeMsgId = id; activeMsgContent = content; activeSender = sender;
+            const menu = document.getElementById('action-menu');
+            menu.classList.remove('hide');
+            menu.style.top = `${e.clientY - 100}px`;
+            menu.style.left = `${e.clientX - 60}px`;
+            document.getElementById('unsend-btn').style.display = (sender === currentUser) ? 'block' : 'none';
+        }
+
+        function startReply() {
+            replyToId = activeMsgId;
+            document.getElementById('reply-bar').classList.remove('hide');
+            document.getElementById('reply-target-name').innerText = activeSender;
+            document.getElementById('reply-preview-text').innerText = activeMsgContent;
+            document.getElementById('action-menu').classList.add('hide');
+            document.getElementById('input-msg').focus();
+        }
+
+        function cancelReply() {
+            replyToId = null; activeMsgContent = "";
+            document.getElementById('reply-bar').classList.add('hide');
+        }
+
+        async function unsendMsg() {
+            if (activeMsgId) {
+                await db.from('messages').update({ is_deleted: true, content: "已收回" }).eq('id', activeMsgId);
+                document.getElementById('action-menu').classList.add('hide');
+            }
+        }
+
+        async function sendReaction(emoji) {
+            await db.from('messages').update({ reaction: emoji }).eq('id', activeMsgId);
+            document.getElementById('action-menu').classList.add('hide');
+        }
+
+        document.addEventListener('click', () => document.getElementById('action-menu').classList.add('hide'));
+    </script>
+</body>
+</html>
